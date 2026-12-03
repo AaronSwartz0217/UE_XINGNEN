@@ -58,10 +58,12 @@ void UNibsPerfSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 
 	const UNibsPerfSettings& Settings = UNibsPerfSettings::Get();
-	bEnabled = Settings.bEnableOnStartup;
 
 	Sampler = new FNibsPerfSampler();
 	Csv = new FNibsPerfCsvWriter();
+
+	// bEnableOnStartup 只决定启动默认值，运行中仍可用 nibs.Perf.Enable 临时开启
+	CVarNibsPerfEnable.AsVariable()->Set(Settings.bEnableOnStartup ? 1 : 0, ECVF_SetByCode);
 
 	bHudVisible = Settings.bHudVisibleOnStartup;
 	CVarNibsPerfHud.AsVariable()->Set(bHudVisible ? 1 : 0, ECVF_SetByCode);
@@ -138,7 +140,7 @@ bool UNibsPerfSubsystem::IsTickable() const
 
 void UNibsPerfSubsystem::Tick(float DeltaTime)
 {
-	if (!Sampler || !bEnabled)
+	if (!Sampler)
 	{
 		return;
 	}
@@ -158,13 +160,43 @@ void UNibsPerfSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	const UNibsPerfSettings& Settings = UNibsPerfSettings::Get();
+
+	// 全程记录模式：首次进入游戏世界就开记录
+	if (!Settings.bRecordOnlyWhenHudVisible && !bRecording)
+	{
+		StartRecording();
+	}
+
 	const bool bWantedHud = CVarNibsPerfHud.GetValueOnGameThread() != 0;
 	if (bWantedHud != bHudVisible)
 	{
-		bHudVisible = bWantedHud;
+		SetHudVisible(bWantedHud);
 	}
 
-	EnsurePanelActor();
+	// 按键始终解析：面板隐藏时也要能靠手柄唤出
+	if (APlayerController* PC = World->GetFirstPlayerController())
+	{
+		if (UNibsPerfSettings::Get().bEnableLongPressToggle)
+		{
+			UpdateToggleInput(PC, DeltaTime);
+		}
+		UpdatePageInput(PC);
+		UpdateRecordInput(PC);
+	}
+
+	const bool bShouldSample = bHudVisible || bRecording || !Settings.bRecordOnlyWhenHudVisible;
+
+	if (bHudVisible)
+	{
+		EnsurePanelActor();
+	}
+
+	// 未唤起且未在记录时，不采样、不写 CSV
+	if (!bShouldSample)
+	{
+		return;
+	}
 
 	// 关卡切换：先用旧会话的最后一帧快照收尾，再让采集器重置，避免 summary 被清零
 	const FString WorldLevelKey = MakeLevelKey(World);
@@ -176,16 +208,10 @@ void UNibsPerfSubsystem::Tick(float DeltaTime)
 
 	Sampler->Tick(World, DeltaTime);
 
-	if (APlayerController* PC = World->GetFirstPlayerController())
+	if (bRecording)
 	{
-		if (UNibsPerfSettings::Get().bEnableLongPressToggle)
-		{
-			UpdateToggleInput(PC, DeltaTime);
-		}
-		UpdatePageInput(PC);
+		UpdateCsv(DeltaTime);
 	}
-
-	UpdateCsv(DeltaTime);
 }
 
 void UNibsPerfSubsystem::EnsurePanelActor()
@@ -347,7 +373,97 @@ void UNibsPerfSubsystem::SetHudVisible(bool bVisible)
 	}
 	bHudVisible = bVisible;
 	CVarNibsPerfHud.AsVariable()->Set(bVisible ? 1 : 0, ECVF_SetByCode);
+
+	// 唤起即开一段新会话，收起即收尾写 summary（bRecordOnlyWhenHudVisible 下即"按需记录"）
+	if (bVisible)
+	{
+		StartRecording();
+	}
+	else
+	{
+		StopRecording();
+	}
+
 	EnsurePanelActor();
+}
+
+void UNibsPerfSubsystem::StartRecording()
+{
+	if (bRecording)
+	{
+		return;
+	}
+
+	bRecording = true;
+	CsvAccum = 0.f;
+	ActiveCsvLevel.Reset();
+
+	if (Sampler)
+	{
+		if (UWorld* World = GetTickableGameObjectWorld())
+		{
+			if (World->IsGameWorld())
+			{
+				Sampler->Reset(World);
+			}
+		}
+	}
+
+	UE_LOG(LogNibsPerf, Log, TEXT("Recording started"));
+}
+
+void UNibsPerfSubsystem::StopRecording()
+{
+	if (!bRecording)
+	{
+		return;
+	}
+
+	bRecording = false;
+
+	if (Csv && Csv->IsActive() && Sampler)
+	{
+		Csv->End(Sampler->GetSnapshot());
+	}
+	ActiveCsvLevel.Reset();
+
+	UE_LOG(LogNibsPerf, Log, TEXT("Recording stopped"));
+}
+
+void UNibsPerfSubsystem::ToggleRecording()
+{
+	if (bRecording)
+	{
+		StopRecording();
+	}
+	else
+	{
+		StartRecording();
+		// 记录按钮在手上面板可见时也保证面板在
+		if (!bHudVisible)
+		{
+			SetHudVisible(true);
+		}
+	}
+}
+
+float UNibsPerfSubsystem::GetRecordedSeconds() const
+{
+	return (bRecording && Sampler) ? Sampler->GetSnapshot().DurationSec : 0.f;
+}
+
+void UNibsPerfSubsystem::UpdateRecordInput(APlayerController* PC)
+{
+	for (const FString& KeyName : UNibsPerfSettings::Get().RecordInputKeys)
+	{
+		const FKey Key(*KeyName);
+		if (Key.IsValid() && PC->WasInputKeyJustPressed(Key))
+		{
+			ToggleRecording();
+			UE_LOG(LogNibsPerf, Log, TEXT("Recording toggled by key %s -> %d"), *KeyName, bRecording ? 1 : 0);
+			break;
+		}
+	}
 }
 
 void UNibsPerfSubsystem::ToggleHud()

@@ -181,4 +181,15 @@ public:
 	/** 是否每帧长按检测（关闭后只能靠控制台/代码切换面板） */
 	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")
 	bool bEnableLongPressToggle = true;
+
+	/**
+	 * True=唤起面板后才开始采样与写 CSV，收起面板即结束本段会话；
+	 * False=进入游戏世界后持续记录（旧行为）。
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")
+	bool bRecordOnlyWhenHudVisible = true;
+
+	/** 记录开关键（面板可点按钮之外的手柄兜底），Legacy 键名 */
+	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")
+	TArray<FString> RecordInputKeys;
 };

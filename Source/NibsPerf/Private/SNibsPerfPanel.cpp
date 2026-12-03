@@ -6,6 +6,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/Input/SButton.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace
@@ -140,6 +141,26 @@ void SNibsPerfPanel::Construct(const FArguments& InArgs)
 		.AutoHeight()
 		.Padding(FMargin(0, 10, 0, 0))
 		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			[
+				SAssignNew(RecordButton, SButton)
+				.OnClicked(FOnClicked::CreateSP(this, &SNibsPerfPanel::OnRecordClicked))
+				.ContentPadding(FMargin(14.f, 6.f))
+				[
+					SAssignNew(RecordText, STextBlock)
+					.Font(FootFont)
+					.ColorAndOpacity(FSlateColor(FLinearColor::White))
+				]
+			]
+		];
+
+	Root->AddSlot()
+		.AutoHeight()
+		.Padding(FMargin(0, 10, 0, 0))
+		[
 			SAssignNew(FooterText, STextBlock)
 			.Font(FootFont)
 			.ColorAndOpacity(FSlateColor(FLinearColor(0.6f, 0.6f, 0.6f)))
@@ -268,6 +289,32 @@ void SNibsPerfPanel::Refresh()
 	FooterText->SetText(FText::FromString(FString::Printf(
 		TEXT("Accept preset   Build %s   |   X (left) toggle   |   Stick L/R pages   |   1/2/3 pages"),
 		*S.BuildVersion)));
+
+	if (RecordText.IsValid())
+	{
+		RecordText->SetText(GetRecordButtonText());
+		RecordText->SetColorAndOpacity(FSlateColor(Subsystem->IsRecording() ? ColorFail : FLinearColor::White));
+	}
+}
+
+FText SNibsPerfPanel::GetRecordButtonText() const
+{
+	if (!Subsystem.IsValid() || !Subsystem->IsRecording())
+	{
+		return FText::FromString(TEXT("\u25CF  START REC"));
+	}
+
+	const int32 Secs = FMath::FloorToInt(Subsystem->GetRecordedSeconds());
+	return FText::FromString(FString::Printf(TEXT("\u25A0  STOP REC   %02d:%02d"), Secs / 60, Secs % 60));
+}
+
+FReply SNibsPerfPanel::OnRecordClicked()
+{
+	if (Subsystem.IsValid())
+	{
+		Subsystem->ToggleRecording();
+	}
+	return FReply::Handled();
 }
 
 void SNibsPerfPanel::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)

@@ -44,6 +44,13 @@ public:
 	void SetPage(ENibsPerfPage InPage);
 	ENibsPerfPage GetPage() const { return Page; }
 
+	/** 记录开关：面板上的 REC 按钮与手柄键都走这里 */
+	void StartRecording();
+	void StopRecording();
+	void ToggleRecording();
+	bool IsRecording() const { return bRecording; }
+	float GetRecordedSeconds() const;
+
 	const FNibsPerfSnapshot& GetSnapshot() const;
 	const FNibsPerfThresholds& GetThresholds() const;
 	FString GetLogDirectory() const;
@@ -51,6 +58,7 @@ public:
 private:
 	void UpdateToggleInput(APlayerController* PC, float DeltaTime);
 	void UpdatePageInput(APlayerController* PC);
+	void UpdateRecordInput(APlayerController* PC);
 	void UpdateCsv(float DeltaTime);
 	void EnsurePanelActor();
 	void LogSnapshot() const;
@@ -62,8 +70,8 @@ private:
 	UPROPERTY()
 	TObjectPtr<ANibsPerfPanelActor> PanelActor;
 
-	bool bEnabled = true;
 	bool bHudVisible = false;
+	bool bRecording = false;
 	bool bStickActive = false;
 	ENibsPerfPage Page = ENibsPerfPage::Overview;
 

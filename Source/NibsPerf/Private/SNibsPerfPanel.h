@@ -7,6 +7,7 @@
 
 class STextBlock;
 class SBorder;
+class SButton;
 
 /**
  * 世界空间 VR 面板：三页（Overview / Geometry / Memory），
@@ -31,6 +32,8 @@ private:
 	};
 
 	void Refresh();
+	FReply OnRecordClicked();
+	FText GetRecordButtonText() const;
 	void SetRow(int32 Index, const FString& InLabel, const FString& InValue, ENibsPerfVerdict Verdict, bool bShow);
 	void SetRowNA(int32 Index, const FString& InLabel);
 	static FLinearColor ColorOf(ENibsPerfVerdict Verdict);
@@ -41,5 +44,7 @@ private:
 	TArray<FRowWidgets> Rows;
 	TSharedPtr<STextBlock> TitleText;
 	TSharedPtr<STextBlock> FooterText;
+	TSharedPtr<SButton> RecordButton;
+	TSharedPtr<STextBlock> RecordText;
 	float RefreshAccum = 0.f;
 };
