@@ -59,6 +59,8 @@ private:
 	void UpdateToggleInput(APlayerController* PC, float DeltaTime);
 	void UpdatePageInput(APlayerController* PC);
 	void UpdateRecordInput(APlayerController* PC);
+	/** 会话结束打一行结论，供 adb pull 不通时用 logcat 兜底 */
+	void LogSummaryLine();
 	void UpdateCsv(float DeltaTime);
 	void EnsurePanelActor();
 	void LogSnapshot() const;

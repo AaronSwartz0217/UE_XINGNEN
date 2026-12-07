@@ -92,6 +92,7 @@ void UNibsPerfSubsystem::Deinitialize()
 		if (Csv->IsActive() && Sampler)
 		{
 			Csv->End(Sampler->GetSnapshot());
+			LogSummaryLine();
 		}
 		delete Csv;
 		Csv = nullptr;
@@ -203,6 +204,7 @@ void UNibsPerfSubsystem::Tick(float DeltaTime)
 	if (Csv && Csv->IsActive() && !ActiveCsvLevel.IsEmpty() && WorldLevelKey != ActiveCsvLevel)
 	{
 		Csv->End(Sampler->GetSnapshot());
+		LogSummaryLine();
 		ActiveCsvLevel.Reset();
 	}
 
@@ -424,10 +426,28 @@ void UNibsPerfSubsystem::StopRecording()
 	if (Csv && Csv->IsActive() && Sampler)
 	{
 		Csv->End(Sampler->GetSnapshot());
+		LogSummaryLine();
 	}
 	ActiveCsvLevel.Reset();
 
 	UE_LOG(LogNibsPerf, Log, TEXT("Recording stopped"));
+}
+
+void UNibsPerfSubsystem::LogSummaryLine()
+{
+	if (!Sampler)
+	{
+		return;
+	}
+
+	const FNibsPerfSnapshot& S = Sampler->GetSnapshot();
+
+	// adb pull 不通时的兜底：结论压成一行，logcat 可直接捞
+	UE_LOG(LogNibsPerf, Log,
+		TEXT("SUMMARY_ONE_LINE level=%s verdict=%s fps=%.1f p95=%.2f dc=%d tris_k=%.1f tex_mb=%.1f over=%.2f skylight=%d cfg_mismatch=%d frames=%d dur_s=%.1f veto=%s"),
+		*S.LevelName, VerdictText(S.Verdict), S.Fps, S.P95, S.DrawCallsTotal, S.TrisSubmittedK,
+		S.TextureMB, S.OverBudgetPct, S.bSkyLight ? 1 : 0, S.ConfigMismatch, S.FrameCount, S.DurationSec,
+		*S.VetoReason);
 }
 
 void UNibsPerfSubsystem::ToggleRecording()

@@ -258,10 +258,25 @@ void SNibsPerfPanel::Refresh()
 		break;
 
 	case ENibsPerfPage::Geometry:
-		SetRow(0, TEXT("DC Total"), FString::Printf(TEXT("%d"), S.DrawCallsTotal), S.VDraw, true);
+		// Shipping 下 RHI 统计可能不可用，0 视为无数据源，避免误显示为绿
+		if (S.DrawCallsTotal > 0)
+		{
+			SetRow(0, TEXT("DC Total"), FString::Printf(TEXT("%d"), S.DrawCallsTotal), S.VDraw, true);
+		}
+		else
+		{
+			SetRowNA(0, TEXT("DC Total"));
+		}
 		SetRowNA(1, TEXT("DC Base"));
 		SetRowNA(2, TEXT("DC Shadow"));
-		SetRow(3, TEXT("Tris"), FString::Printf(TEXT("%.0f K"), S.TrisSubmittedK), S.VTris, true);
+		if (S.TrisSubmittedK > 0.f)
+		{
+			SetRow(3, TEXT("Tris"), FString::Printf(TEXT("%.0f K"), S.TrisSubmittedK), S.VTris, true);
+		}
+		else
+		{
+			SetRowNA(3, TEXT("Tris"));
+		}
 		SetRowNA(4, TEXT("Tris LOD0"));
 		SetRowNA(5, TEXT("Visible Meshes"));
 		SetRowNA(6, TEXT("Instanced Batches"));
