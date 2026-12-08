@@ -18,7 +18,7 @@ ANibsPerfPanelActor::ANibsPerfPanelActor()
 	SetRootComponent(WidgetComponent);
 
 	WidgetComponent->SetWidgetSpace(EWidgetSpace::World);
-	WidgetComponent->SetDrawSize(FVector2D(1024.f, 716.f));
+	WidgetComponent->SetDrawSize(FVector2D(2048.f, 1432.f));
 	WidgetComponent->SetPivot(FVector2D(0.5f, 0.5f));
 	WidgetComponent->SetTwoSided(false);
 	WidgetComponent->SetBlendMode(EWidgetBlendMode::Transparent);

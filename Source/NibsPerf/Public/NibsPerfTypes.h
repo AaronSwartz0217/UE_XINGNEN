@@ -145,14 +145,14 @@ public:
 	float FollowPitchDeg = -10.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")
-	float PanelWidthCm = 60.f;
+	float PanelWidthCm = 120.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")
-	float PanelHeightCm = 42.f;
+	float PanelHeightCm = 84.f;
 
 	/** Slate 绘制分辨率，需与 16:9 左右的宽高比一致 */
 	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")
-	FIntPoint PanelDrawSize = FIntPoint(1024, 716);
+	FIntPoint PanelDrawSize = FIntPoint(2048, 1432);
 
 	/** 左手柄长按呼出/关闭的判定时长（仅在 bLongPressToggle=True 时生效） */
 	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")

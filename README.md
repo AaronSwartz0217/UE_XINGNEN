@@ -87,6 +87,7 @@ NIBS（UE 5.4 / Quest 3）的运行时性能面板与 CSV 留档插件。真机�
 
 ## 相关
 
+- 工具说明与移除指南：`Docs/Overview_and_Removal.md`
 - 纹理流送批处理（T-03）：`UE_stream`
 - 材质父级替换（T-04 / T-05）：`UE_MAT`
 - 区域剔除（F-03）：`UE_PlotVisibilityManager`
