@@ -71,6 +71,16 @@ NIBS（UE 5.4 / Quest 3）的运行时性能面板与 CSV 留档插件。真机�
 | `_frames.csv` | 每秒一行：瞬时 FPS、帧时间、分位值、CPU/GPU、DrawCall、三角形、纹理、粒子、半透明占比等时序 |
 | `_events.csv` | 越界与操作事件：`event_type / metric / value / threshold / severity / note` |
 
+## 编辑器工具：T-03 纹理流送面板
+
+菜单 **Tools > NIBS > NIBS 纹理流送面板（可勾选）**，或 Window 菜单打开「NIBS 纹理流送」标签页。源码在 `Source/NibsPerf/Private/Editor/NibsTextureStream*` 与 `SNibsTextureStreamPanel.*`。
+
+- 检测当前关卡、内容浏览器选中、或已加载的 `/Game/` 贴图。
+- 逐行勾选 STREAM / GROUP / MIP / RESIZE / COMP；默认只开 STREAM（`NeverStream` 1→0，不重编贴图）。
+- RESIZE 为逼近压缩，例如 3333x4747 → 4096x4096，受 Quest 3 设备档上限约束。
+- 变更写入 `Saved/NibsTextureStream/apply_*.jsonl`，可按批次回退；回退本身写 `revert_*.jsonl`。
+- 详细口径与设备档说明见 `D:\UE_stream\README.md`。
+
 ## 安装
 
 1. 把本目录整体放到项目 `Plugins/NibsPerf`。
