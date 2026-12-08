@@ -6,7 +6,6 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
-#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "NibsPerfLog.h"
 #include "Styling/CoreStyle.h"
@@ -32,101 +31,6 @@ namespace
 	FSlateColor WarnText()
 	{
 		return FSlateColor(FLinearColor(0.95f, 0.70f, 0.24f));
-	}
-
-	bool ReplaceLineValue(FString& Text, const FString& Prefix, int32 Value)
-	{
-		const int32 Pos = Text.Find(Prefix, ESearchCase::CaseSensitive);
-		if (Pos == INDEX_NONE)
-		{
-			return false;
-		}
-		int32 LineEnd = Text.Find(TEXT("\n"), ESearchCase::CaseSensitive, ESearchDir::FromStart, Pos);
-		if (LineEnd == INDEX_NONE)
-		{
-			LineEnd = Text.Len();
-		}
-		Text = Text.Left(Pos) + FString::Printf(TEXT("%s%d"), *Prefix, Value) + Text.Mid(LineEnd);
-		return true;
-	}
-
-	bool SaveConfigText(const FString& Path, const FString& Text, FString& OutError)
-	{
-		if (!FFileHelper::SaveStringToFile(Text, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
-		{
-			OutError = FString::Printf(TEXT("写入失败：%s"), *Path);
-			return false;
-		}
-		return true;
-	}
-
-	/** 把池上限同时写入可扩展性覆盖、设备档与配置检查器，确保 cook 后生效。 */
-	bool PersistPoolSize(int32 Value, FString& OutError)
-	{
-		const FString ConfigDir = FPaths::ProjectConfigDir();
-		const FString BeginMarker = TEXT("; >>> NIBS-T03 SCALABILITY BEGIN");
-		const FString EndMarker = TEXT("; <<< NIBS-T03 SCALABILITY END");
-
-		// 1) 项目级可扩展性覆盖：r.Streaming.PoolSize 是 ECVF_Scalability，必须压过引擎 TextureQuality@1
-		const FString ScalabilityPath = FPaths::Combine(ConfigDir, TEXT("DefaultScalability.ini"));
-		FString ScalabilityText;
-		if (FPaths::FileExists(ScalabilityPath) && !FFileHelper::LoadFileToString(ScalabilityText, *ScalabilityPath))
-		{
-			OutError = FString::Printf(TEXT("读取失败：%s"), *ScalabilityPath);
-			return false;
-		}
-
-		const FString Block = FString::Printf(
-			TEXT("%s\n; NIBS T-03：项目级可扩展性覆盖，优先于引擎 BaseScalability.ini\n")
-			TEXT("[TextureQuality@1]\nr.Streaming.PoolSize=%d\nr.Streaming.LimitPoolSizeToVRAM=1\n%s\n"),
-			*BeginMarker, Value, *EndMarker);
-		const int32 Begin = ScalabilityText.Find(BeginMarker, ESearchCase::CaseSensitive);
-		const int32 End = ScalabilityText.Find(EndMarker, ESearchCase::CaseSensitive);
-		if (Begin != INDEX_NONE && End != INDEX_NONE && End > Begin)
-		{
-			ScalabilityText = ScalabilityText.Left(Begin) + Block + ScalabilityText.Mid(End + EndMarker.Len());
-		}
-		else
-		{
-			if (!ScalabilityText.IsEmpty() && !ScalabilityText.EndsWith(TEXT("\n")))
-			{
-				ScalabilityText += TEXT("\n");
-			}
-			ScalabilityText += Block;
-		}
-		if (!SaveConfigText(ScalabilityPath, ScalabilityText, OutError))
-		{
-			return false;
-		}
-
-		// 2) 设备档：同步 +CVars 行（存在 T-03 段时）
-		const FString DevicePath = FPaths::Combine(ConfigDir, TEXT("DefaultDeviceProfiles.ini"));
-		FString DeviceText;
-		if (FPaths::FileExists(DevicePath) && FFileHelper::LoadFileToString(DeviceText, *DevicePath))
-		{
-			if (ReplaceLineValue(DeviceText, TEXT("+CVars=r.Streaming.PoolSize="), Value))
-			{
-				if (!SaveConfigText(DevicePath, DeviceText, OutError))
-				{
-					return false;
-				}
-			}
-		}
-
-		// 3) 配置检查器：同步期望值，避免打包后自检误报
-		const FString GamePath = FPaths::Combine(ConfigDir, TEXT("DefaultGame.ini"));
-		FString GameText;
-		if (FPaths::FileExists(GamePath) && FFileHelper::LoadFileToString(GameText, *GamePath))
-		{
-			if (ReplaceLineValue(GameText, TEXT("+ConfigCheckItems=r.Streaming.PoolSize="), Value))
-			{
-				if (!SaveConfigText(GamePath, GameText, OutError))
-				{
-					return false;
-				}
-			}
-		}
-		return true;
 	}
 }
 
@@ -662,7 +566,7 @@ TSharedRef<SWidget> SNibsTextureStreamPanel::MakeToolbar()
 			[
 				SNew(SButton)
 				.Text(FText::FromString(TEXT("应用池上限")))
-				.ToolTipText(FText::FromString(TEXT("设置 r.Streaming.PoolSize，并写入 DefaultScalability / 设备档 / 配置检查器；重新 cook 打包后生效")))
+				.ToolTipText(FText::FromString(TEXT("设置 r.Streaming.PoolSize，仅当前编辑器会话生效；Quest 目标建议 512")))
 				.OnClicked(this, &SNibsTextureStreamPanel::OnApplyPoolClicked)
 			]
 
@@ -995,16 +899,10 @@ FReply SNibsTextureStreamPanel::OnApplyPoolClicked()
 	if (IConsoleVariable* PoolCVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
 	{
 		PoolCVar->Set(Clamped, ECVF_SetByCode);
-
-		FString ConfigError;
-		const bool bSaved = PersistPoolSize(Clamped, ConfigError);
-		StatusMessage = bSaved
-			? FString::Printf(
-				TEXT("已设置 %d MB，并写入 DefaultScalability / 设备档 / 配置检查器；重新 cook 打包后生效。"),
-				Clamped)
-			: FString::Printf(TEXT("已设置 %d MB（仅当前会话）；写入打包配置失败：%s"), Clamped, *ConfigError);
-		UE_LOG(LogNibsPerf, Log, TEXT("[NibsTS] 流送池上限设为 %d MB，配置写入=%s"),
-			Clamped, bSaved ? TEXT("成功") : *ConfigError);
+		StatusMessage = FString::Printf(
+			TEXT("已设置 r.Streaming.PoolSize = %d MB（仅当前会话）。观察 stat streaming 的 Cached Mips 是否开始下降。"),
+			Clamped);
+		UE_LOG(LogNibsPerf, Log, TEXT("[NibsTS] 流送池上限设为 %d MB"), Clamped);
 	}
 	else
 	{
