@@ -79,6 +79,7 @@ NIBS（UE 5.4 / Quest 3）的运行时性能面板与 CSV 留档插件。真机�
 - 逐行勾选 STREAM / GROUP / MIP / RESIZE / COMP；默认只开 STREAM（`NeverStream` 1→0，不重编贴图）。
 - RESIZE 为逼近压缩，例如 3333x4747 → 4096x4096，受 Quest 3 设备档上限约束。
 - 变更写入 `Saved/NibsTextureStream/apply_*.jsonl`，可按批次回退；回退本身写 `revert_*.jsonl`。
+- 应用或回退后，若当前有打开的关卡，自动执行 Build Texture Streaming 重建当前关卡的纹理流送数据；其他关卡需分别打开后重建。这与 F06 批量 LOD 工具的行为一致，保证两个工具任意顺序执行都不会留下过期流送数据。
 - 详细口径与设备档说明见 `D:\UE_stream\README.md`。
 
 ## 安装
@@ -92,6 +93,7 @@ NIBS（UE 5.4 / Quest 3）的运行时性能面板与 CSV 留档插件。真机�
 - Shipping 下基础 / 阴影 DrawCall 没有数据源，CSV 记为 -1，面板显示 N/A。
 - 纹理统计是增量扫描，进入关卡后需要若干帧才收敛到全量。
 - 面板标签固定英文，避免 Quest 设备端缺中文字形。
+- 贴图修复的流送重建只覆盖当前关卡；用编辑器 Ctrl+Z 撤销应用不会触发自动重建，撤销后需手动执行 Build > Build Texture Streaming。
 - 面板按钮需要 WidgetInteraction 才能点中；未接入时用右手 A 或控制台控制记录。
 - 关卡切换会先用上一会话最后一帧收尾，再为关卡新开会话，避免 summary 被清零。
 
