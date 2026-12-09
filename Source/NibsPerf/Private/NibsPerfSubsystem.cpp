@@ -6,11 +6,15 @@
 #include "NibsPerfSampler.h"
 
 #include "Engine/GameInstance.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "UObject/UObjectIterator.h"
 
 static TAutoConsoleVariable<int32> CVarNibsPerfEnable(
 	TEXT("nibs.Perf.Enable"), 1,
@@ -75,6 +79,12 @@ void UNibsPerfSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		FConsoleCommandDelegate::CreateLambda([this]() { LogSnapshot(); }),
 		ECVF_Default);
 
+	DumpTexturesCommand = IConsoleManager::Get().RegisterConsoleCommand(
+		TEXT("nibs.Perf.DumpTextures"),
+		TEXT("Dump loaded Texture2D resources with sizes into NibsPerf/Textures_<time>_<tag>.csv"),
+		FConsoleCommandWithArgsDelegate::CreateUObject(this, &UNibsPerfSubsystem::DumpTextures),
+		ECVF_Default);
+
 	UE_LOG(LogNibsPerf, Log, TEXT("UNibsPerfSubsystem initialized (hud=%d, log=%d)"),
 		bHudVisible ? 1 : 0, Settings.bLogOnStartup ? 1 : 0);
 }
@@ -85,6 +95,12 @@ void UNibsPerfSubsystem::Deinitialize()
 	{
 		IConsoleManager::Get().UnregisterConsoleObject(DumpCommand);
 		DumpCommand = nullptr;
+	}
+
+	if (DumpTexturesCommand)
+	{
+		IConsoleManager::Get().UnregisterConsoleObject(DumpTexturesCommand);
+		DumpTexturesCommand = nullptr;
 	}
 
 	if (Csv)
@@ -458,12 +474,8 @@ void UNibsPerfSubsystem::ToggleRecording()
 	}
 	else
 	{
+		// 只开记录，不改变面板显隐；面板只能由 ToggleInputKeys（左手 X）唤起
 		StartRecording();
-		// 记录按钮在手上面板可见时也保证面板在
-		if (!bHudVisible)
-		{
-			SetHudVisible(true);
-		}
 	}
 }
 
@@ -553,4 +565,78 @@ void UNibsPerfSubsystem::LogSnapshot() const
 	}
 
 	UE_LOG(LogNibsPerf, Warning, TEXT("SNAPSHOT logdir=%s"), *GetLogDirectory());
+}
+
+void UNibsPerfSubsystem::DumpTextures(const TArray<FString>& Args) const
+{
+	struct FTextureRow
+	{
+		FString PackageName;
+		FString TextureName;
+		int64 Bytes = 0;
+		int32 ResidentMips = 0;
+		int32 NumMips = 0;
+		bool bNeverStream = false;
+	};
+
+	TArray<FTextureRow> Rows;
+	int64 TotalBytes = 0;
+	for (TObjectIterator<UTexture2D> It; It; ++It)
+	{
+		UTexture2D* Texture = *It;
+		if (!IsValid(Texture) || !Texture->GetResource() || Texture->HasAnyFlags(RF_Transient))
+		{
+			continue;
+		}
+
+		const FString PackageName = Texture->GetOutermost()->GetName();
+		if (PackageName.StartsWith(TEXT("/Engine/Editor")) || PackageName.StartsWith(TEXT("/Engine/Transient")))
+		{
+			continue;
+		}
+
+		FTextureRow& Row = Rows.AddDefaulted_GetRef();
+		Row.PackageName = PackageName;
+		Row.TextureName = Texture->GetName();
+		Row.Bytes = static_cast<int64>(Texture->GetResourceSizeBytes(EResourceSizeMode::EstimatedTotal));
+		Row.ResidentMips = Texture->GetNumResidentMips();
+		Row.NumMips = Texture->GetNumMips();
+		Row.bNeverStream = Texture->NeverStream;
+		TotalBytes += Row.Bytes;
+	}
+
+	Rows.Sort([](const FTextureRow& A, const FTextureRow& B) { return A.Bytes > B.Bytes; });
+
+	FString Tag = Args.Num() > 0 && !Args[0].IsEmpty() ? Args[0] : TEXT("All");
+	for (TCHAR& Char : Tag)
+	{
+		if (!FChar::IsAlnum(Char) && Char != TEXT('_') && Char != TEXT('-'))
+		{
+			Char = TEXT('_');
+		}
+	}
+
+	const FString Directory = FPaths::Combine(FPaths::ProjectPersistentDownloadDir(), TEXT("NibsPerf"));
+	const FString FilePath = FPaths::Combine(Directory,
+		FString::Printf(TEXT("Textures_%s_%s.csv"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")), *Tag));
+
+	FString Output = TEXT("package,texture,size_mb,resident_mips,num_mips,never_stream\n");
+	Output.Reserve(Output.Len() + Rows.Num() * 96);
+	for (const FTextureRow& Row : Rows)
+	{
+		Output += FString::Printf(TEXT("%s,%s,%.2f,%d,%d,%d\n"),
+			*Row.PackageName, *Row.TextureName, Row.Bytes / (1024.0 * 1024.0),
+			Row.ResidentMips, Row.NumMips, Row.bNeverStream ? 1 : 0);
+	}
+
+	const bool bSaved = FFileHelper::SaveStringToFile(Output, *FilePath);
+	UE_LOG(LogNibsPerf, Log, TEXT("DumpTextures tag=%s textures=%d total=%.1fMB saved=%d file=%s"),
+		*Tag, Rows.Num(), TotalBytes / (1024.0 * 1024.0), bSaved ? 1 : 0, *FilePath);
+
+	for (int32 Index = 0; Index < FMath::Min(15, Rows.Num()); ++Index)
+	{
+		const FTextureRow& Row = Rows[Index];
+		UE_LOG(LogNibsPerf, Log, TEXT("DumpTextures top%d %.2fMB mips=%d/%d %s"),
+			Index + 1, Row.Bytes / (1024.0 * 1024.0), Row.ResidentMips, Row.NumMips, *Row.PackageName);
+	}
 }

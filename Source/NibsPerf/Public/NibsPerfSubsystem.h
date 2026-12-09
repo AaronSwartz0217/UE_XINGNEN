@@ -64,10 +64,13 @@ private:
 	void UpdateCsv(float DeltaTime);
 	void EnsurePanelActor();
 	void LogSnapshot() const;
+	/** 把当前所有已加载 Texture2D 的路径/尺寸/常驻 mip 导出为 CSV，参数作为文件名标签。 */
+	void DumpTextures(const TArray<FString>& Args) const;
 
 	FNibsPerfSampler* Sampler = nullptr;
 	FNibsPerfCsvWriter* Csv = nullptr;
 	IConsoleObject* DumpCommand = nullptr;
+	IConsoleObject* DumpTexturesCommand = nullptr;
 
 	UPROPERTY()
 	TObjectPtr<ANibsPerfPanelActor> PanelActor;
