@@ -56,9 +56,9 @@ void SNibsPerfPanel::Construct(const FArguments& InArgs)
 {
 	Subsystem = InArgs._Subsystem;
 
-	const FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Bold", 30);
-	const FSlateFontInfo BodyFont = FCoreStyle::GetDefaultFontStyle("Mono", 24);
-	const FSlateFontInfo FootFont = FCoreStyle::GetDefaultFontStyle("Regular", 15);
+	const FSlateFontInfo TitleFont = FCoreStyle::GetDefaultFontStyle("Bold", 44);
+	const FSlateFontInfo BodyFont = FCoreStyle::GetDefaultFontStyle("Mono", 38);
+	const FSlateFontInfo FootFont = FCoreStyle::GetDefaultFontStyle("Regular", 22);
 
 	TSharedPtr<SVerticalBox> Root;
 
@@ -114,7 +114,7 @@ void SNibsPerfPanel::Construct(const FArguments& InArgs)
 					.BorderBackgroundColor(FSlateColor(ColorNA))
 					.Padding(FMargin(0))
 					[
-						SNew(SBox).WidthOverride(16.f).HeightOverride(16.f)
+						SNew(SBox).WidthOverride(24.f).HeightOverride(24.f)
 					]
 				]
 				+ SHorizontalBox::Slot()
