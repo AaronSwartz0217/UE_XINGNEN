@@ -8,6 +8,10 @@ UNibsPerfSettings::UNibsPerfSettings()
 	// 记录开关兜底键：右手 A（面板按钮在接上 WidgetInteraction 前点不到时用）
 	RecordInputKeys.Add(TEXT("OculusTouch_Right_A_Click"));
 
+	// 探针模式：左手 Y（面板打开时生效），键盘 Y 供 PIE 调试
+	ProbeInputKeys.Add(TEXT("OculusTouch_Left_Y_Click"));
+	ProbeInputKeys.Add(TEXT("Y"));
+
 	// 预置为工程当前实际值，避免开箱即 VETO；FFR 一项需按产品口径单独确认。
 	ConfigCheckItems.Add(TEXT("vr.VRS.HMDFixedFoveationLevel=0"));
 	ConfigCheckItems.Add(TEXT("r.Mobile.AntiAliasing=3"));

@@ -6,14 +6,26 @@
 #include "NibsPerfSampler.h"
 
 #include "Engine/GameInstance.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/InputComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "DrawDebugHelpers.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "MotionControllerComponent.h"
 #include "UObject/UObjectIterator.h"
 
 static TAutoConsoleVariable<int32> CVarNibsPerfEnable(
@@ -114,6 +126,9 @@ void UNibsPerfSubsystem::Deinitialize()
 		Csv = nullptr;
 	}
 
+	RestoreMarkedMaterials();
+	PopProbeInput();
+
 	if (PanelActor)
 	{
 		PanelActor->Destroy();
@@ -194,12 +209,18 @@ void UNibsPerfSubsystem::Tick(float DeltaTime)
 	// 按键始终解析：面板隐藏时也要能靠手柄唤出
 	if (APlayerController* PC = World->GetFirstPlayerController())
 	{
+		// 启动即显示面板时，初始化阶段不会走 SetHudVisible，这里补压探针输入
+		if (bHudVisible && !ProbeInputComponent)
+		{
+			PushProbeInput();
+		}
 		if (UNibsPerfSettings::Get().bEnableLongPressToggle)
 		{
 			UpdateToggleInput(PC, DeltaTime);
 		}
 		UpdatePageInput(PC);
 		UpdateRecordInput(PC);
+		UpdateProbeInput(PC);
 	}
 
 	const bool bShouldSample = bHudVisible || bRecording || !Settings.bRecordOnlyWhenHudVisible;
@@ -313,6 +334,10 @@ void UNibsPerfSubsystem::UpdatePageInput(APlayerController* PC)
 	{
 		SetPage(ENibsPerfPage::Memory);
 	}
+	else if (PC->WasInputKeyJustPressed(EKeys::Four))
+	{
+		SetPage(ENibsPerfPage::Inspect);
+	}
 
 	const float AxisX = PC->GetInputAnalogKeyState(EKeys::OculusTouch_Left_Thumbstick_X);
 	if (AxisX > 0.7f && !bStickActive)
@@ -396,9 +421,15 @@ void UNibsPerfSubsystem::SetHudVisible(bool bVisible)
 	if (bVisible)
 	{
 		StartRecording();
+		PushProbeInput();
 	}
 	else
 	{
+		PopProbeInput();
+		bProbeMode = false;
+		bGripWasDown = false;
+		RestoreMarkedMaterials();
+		InspectInfo = FNibsPerfInspectInfo();
 		StopRecording();
 	}
 
@@ -498,6 +529,369 @@ void UNibsPerfSubsystem::UpdateRecordInput(APlayerController* PC)
 	}
 }
 
+void UNibsPerfSubsystem::UpdateProbeInput(APlayerController* PC)
+{
+	if (!bHudVisible || !bProbeMode)
+	{
+		bGripWasDown = false;
+		return;
+	}
+	UpdateProbeGrip(PC);
+}
+
+void UNibsPerfSubsystem::UpdateProbeGrip(APlayerController* PC)
+{
+	// 只观察右手抓握，不消费按键，玩法抓取照常进行
+	const bool bGripDown =
+		PC->IsInputKeyDown(EKeys::OculusTouch_Right_Grip_Click) ||
+		PC->GetInputAnalogKeyState(EKeys::OculusTouch_Right_Grip_Axis) > 0.6f;
+
+	if (bGripDown && !bGripWasDown)
+	{
+		TraceAndMarkFromRightHand(PC);
+	}
+	bGripWasDown = bGripDown;
+}
+
+void UNibsPerfSubsystem::PushProbeInput()
+{
+	if (ProbeInputComponent)
+	{
+		return;
+	}
+
+	UWorld* World = GetTickableGameObjectWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!PC)
+	{
+		return;
+	}
+
+	ProbeInputComponent = NewObject<UInputComponent>(PC, TEXT("NibsPerfProbeInput"));
+	ProbeInputComponent->RegisterComponent();
+
+	for (const FString& KeyName : UNibsPerfSettings::Get().ProbeInputKeys)
+	{
+		const FKey Key(*KeyName);
+		if (!Key.IsValid())
+		{
+			continue;
+		}
+		FInputKeyBinding& Binding = ProbeInputComponent->BindKey(
+			Key, IE_Pressed, this, &UNibsPerfSubsystem::OnProbeKeyPressed);
+		Binding.bConsumeInput = true;
+	}
+
+	PC->PushInputComponent(ProbeInputComponent);
+	UE_LOG(LogNibsPerf, Log, TEXT("Probe input pushed"));
+}
+
+void UNibsPerfSubsystem::PopProbeInput()
+{
+	if (!ProbeInputComponent)
+	{
+		return;
+	}
+
+	if (UWorld* World = GetTickableGameObjectWorld())
+	{
+		if (APlayerController* PC = World->GetFirstPlayerController())
+		{
+			PC->PopInputComponent(ProbeInputComponent);
+		}
+	}
+
+	ProbeInputComponent->DestroyComponent();
+	ProbeInputComponent = nullptr;
+	UE_LOG(LogNibsPerf, Log, TEXT("Probe input popped"));
+}
+
+void UNibsPerfSubsystem::OnProbeKeyPressed()
+{
+	if (!bHudVisible)
+	{
+		return;
+	}
+
+	if (!bProbeMode)
+	{
+		bProbeMode = true;
+		bGripWasDown = false;
+		PageBeforeProbe = (Page == ENibsPerfPage::Inspect) ? ENibsPerfPage::Overview : Page;
+		InspectInfo = FNibsPerfInspectInfo();
+		Page = ENibsPerfPage::Inspect;
+		UE_LOG(LogNibsPerf, Log, TEXT("Probe mode ON"));
+	}
+	else
+	{
+		bProbeMode = false;
+		bGripWasDown = false;
+		RestoreMarkedMaterials();
+		Page = (PageBeforeProbe == ENibsPerfPage::Inspect) ? ENibsPerfPage::Overview : PageBeforeProbe;
+		UE_LOG(LogNibsPerf, Log, TEXT("Probe mode OFF"));
+	}
+}
+
+bool UNibsPerfSubsystem::GetRightHandPose(APlayerController* PC, FVector& OutLocation, FRotator& OutRotation) const
+{
+	APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (Pawn)
+	{
+		TArray<UMotionControllerComponent*> Hands;
+		Pawn->GetComponents(Hands);
+
+		UMotionControllerComponent* BestHand = nullptr;
+		int32 BestScore = 0;
+		for (UMotionControllerComponent* Hand : Hands)
+		{
+			if (!Hand)
+			{
+				continue;
+			}
+			const FString Source = Hand->MotionSource.ToString();
+			int32 Score = 0;
+			if (Source.Equals(TEXT("Right"), ESearchCase::IgnoreCase))
+			{
+				Score = 2;
+			}
+			else if (Source.Contains(TEXT("Right"), ESearchCase::IgnoreCase))
+			{
+				Score = 1;
+			}
+			if (Score > BestScore)
+			{
+				BestScore = Score;
+				BestHand = Hand;
+			}
+		}
+
+		if (BestHand)
+		{
+			OutLocation = BestHand->GetComponentLocation();
+			OutRotation = BestHand->GetComponentRotation();
+			return true;
+		}
+	}
+
+	// 找不到右手组件时退回头显视线，保证探针仍可用
+	if (PC && PC->PlayerCameraManager)
+	{
+		OutLocation = PC->PlayerCameraManager->GetCameraLocation();
+		OutRotation = PC->PlayerCameraManager->GetCameraRotation();
+		return true;
+	}
+	return false;
+}
+
+void UNibsPerfSubsystem::TraceAndMarkFromRightHand(APlayerController* PC)
+{
+	const UNibsPerfSettings& Settings = UNibsPerfSettings::Get();
+
+	FVector Start = FVector::ZeroVector;
+	FRotator Rotation = FRotator::ZeroRotator;
+	if (!GetRightHandPose(PC, Start, Rotation))
+	{
+		return;
+	}
+
+	// 从掌心前移一点，避免射线起点落在手部模型/碰撞里
+	const FVector Direction = Rotation.Vector();
+	Start += Direction * 10.f;
+	const FVector End = Start + Direction * FMath::Max(1000.f, Settings.ProbeTraceDistanceCm);
+
+	FCollisionQueryParams Params(TEXT("NibsPerfProbe"), false);
+	if (APawn* Pawn = PC->GetPawn())
+	{
+		Params.AddIgnoredActor(Pawn);
+	}
+	if (PanelActor)
+	{
+		Params.AddIgnoredActor(PanelActor);
+	}
+
+	FHitResult Hit;
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
+
+	InspectInfo = FNibsPerfInspectInfo();
+	InspectInfo.MarkedCount = MarkedMaterials.Num();
+
+#if ENABLE_DRAW_DEBUG
+	DrawDebugLine(GetWorld(), Start, bHit ? Hit.ImpactPoint : End,
+		FColor(140, 0, 255), false, 2.f, 0, 2.f);
+#endif
+
+	if (!bHit)
+	{
+		InspectInfo.LastResult = TEXT("none");
+		UE_LOG(LogNibsPerf, Log, TEXT("PROBE none"));
+		return;
+	}
+
+	UPrimitiveComponent* Comp = Hit.GetComponent();
+	if (!Comp || Comp->bHiddenInGame || !Comp->IsVisible())
+	{
+		InspectInfo.LastResult = TEXT("none (hidden)");
+		UE_LOG(LogNibsPerf, Log, TEXT("PROBE none (hidden hit)"));
+		return;
+	}
+
+	InspectInfo.bHasTarget = true;
+	InspectInfo.ActorName = Hit.GetActor() ? Hit.GetActor()->GetActorNameOrLabel().Left(28) : TEXT("Unknown");
+	InspectInfo.ComponentName = Comp->GetName().Left(28);
+
+	if (UStaticMeshComponent* SM = Cast<UStaticMeshComponent>(Comp))
+	{
+		if (const UStaticMesh* Mesh = SM->GetStaticMesh())
+		{
+			InspectInfo.MeshInfo = FString::Printf(TEXT("%s  LOD%d  %dK"),
+				*Mesh->GetName().Left(22), Mesh->GetNumLODs(), Mesh->GetNumTriangles(0) / 1000);
+		}
+	}
+	else if (USkeletalMeshComponent* SK = Cast<USkeletalMeshComponent>(Comp))
+	{
+		const USkeletalMesh* Mesh = SK->GetSkeletalMeshAsset();
+		InspectInfo.MeshInfo = FString::Printf(TEXT("%s  Skeletal"),
+			Mesh ? *Mesh->GetName().Left(22) : *SK->GetName().Left(22));
+	}
+	else
+	{
+		InspectInfo.MeshInfo = Comp->GetClass()->GetName().Left(28);
+	}
+
+	const int32 NumMaterials = Comp->GetNumMaterials();
+	const int32 MatIndex = (Hit.Item >= 0 && Hit.Item < NumMaterials) ? Hit.Item : 0;
+	UMaterialInterface* Material = NumMaterials > 0 ? Comp->GetMaterial(MatIndex) : nullptr;
+	InspectInfo.MaterialName = Material ? Material->GetName().Left(28) : TEXT("-");
+
+	if (const UMaterial* Base = Material ? Material->GetBaseMaterial() : nullptr)
+	{
+		const TCHAR* BlendText = TEXT("?");
+		switch (Base->GetBlendMode())
+		{
+		case BLEND_Opaque: BlendText = TEXT("Opaque"); break;
+		case BLEND_Masked: BlendText = TEXT("Masked"); break;
+		case BLEND_Translucent: BlendText = TEXT("Translucent"); break;
+		case BLEND_Additive: BlendText = TEXT("Additive"); break;
+		case BLEND_Modulate: BlendText = TEXT("Modulate"); break;
+		case BLEND_AlphaComposite: BlendText = TEXT("AlphaComposite"); break;
+		case BLEND_AlphaHoldout: BlendText = TEXT("AlphaHoldout"); break;
+		default: break;
+		}
+		InspectInfo.MaterialInfo = FString::Printf(TEXT("%s  %s%s"),
+			BlendText,
+			Base->GetShadingModels().HasShadingModel(MSM_Unlit) ? TEXT("Unlit") : TEXT("Lit"),
+			Base->IsTwoSided() ? TEXT("  2S") : TEXT(""));
+	}
+	else
+	{
+		InspectInfo.MaterialInfo = TEXT("-");
+	}
+
+	// 包围盒 8 角投影，估算屏幕覆盖率
+	const FBoxSphereBounds Bounds = Comp->Bounds;
+	const FVector Extent = Bounds.BoxExtent;
+	int32 ViewportX = 0, ViewportY = 0;
+	PC->GetViewportSize(ViewportX, ViewportY);
+	float MinX = 0.f, MinY = 0.f, MaxX = 0.f, MaxY = 0.f;
+	int32 ValidCorners = 0;
+	for (int32 Index = 0; Index < 8; ++Index)
+	{
+		const FVector Corner = Bounds.Origin + FVector(
+			(Index & 1) ? Extent.X : -Extent.X,
+			(Index & 2) ? Extent.Y : -Extent.Y,
+			(Index & 4) ? Extent.Z : -Extent.Z);
+		FVector2D Screen;
+		if (!PC->ProjectWorldLocationToScreen(Corner, Screen, true))
+		{
+			continue;
+		}
+		if (ValidCorners == 0)
+		{
+			MinX = MaxX = Screen.X;
+			MinY = MaxY = Screen.Y;
+		}
+		else
+		{
+			MinX = FMath::Min(MinX, static_cast<float>(Screen.X));
+			MaxX = FMath::Max(MaxX, static_cast<float>(Screen.X));
+			MinY = FMath::Min(MinY, static_cast<float>(Screen.Y));
+			MaxY = FMath::Max(MaxY, static_cast<float>(Screen.Y));
+		}
+		++ValidCorners;
+	}
+	if (ValidCorners > 0 && ViewportX > 0 && ViewportY > 0)
+	{
+		const float Area = FMath::Max(0.f, MaxX - MinX) * FMath::Max(0.f, MaxY - MinY);
+		InspectInfo.Coverage = FString::Printf(TEXT("%.1f %%"),
+			FMath::Clamp(Area / (ViewportX * ViewportY) * 100.f, 0.f, 100.f));
+	}
+	else
+	{
+		InspectInfo.Coverage = TEXT("-");
+	}
+
+	// 全部材质槽替换为紫色 Unlit，并记录原材质
+	if (MarkedMaterials.Contains(TWeakObjectPtr<UPrimitiveComponent>(Comp)))
+	{
+		InspectInfo.LastResult = TEXT("already marked");
+	}
+	else
+	{
+		if (!ProbeMaterial)
+		{
+			ProbeMaterial = LoadObject<UMaterialInterface>(nullptr, *Settings.ProbeMaterialPath);
+		}
+		if (!ProbeMaterial)
+		{
+			InspectInfo.LastResult = TEXT("purple material missing");
+			UE_LOG(LogNibsPerf, Warning, TEXT("Probe material not found: %s"), *Settings.ProbeMaterialPath);
+			return;
+		}
+
+		TArray<UMaterialInterface*> Previous;
+		Previous.Reserve(NumMaterials);
+		for (int32 Index = 0; Index < NumMaterials; ++Index)
+		{
+			UMaterialInterface* Original = Comp->GetMaterial(Index);
+			Previous.Add(Original);
+			if (Original)
+			{
+				OriginalMaterialRefs.Add(Original);
+			}
+		}
+		MarkedMaterials.Add(Comp, MoveTemp(Previous));
+		for (int32 Index = 0; Index < NumMaterials; ++Index)
+		{
+			Comp->SetMaterial(Index, ProbeMaterial);
+		}
+		InspectInfo.LastResult = TEXT("marked");
+	}
+
+	InspectInfo.MarkedCount = MarkedMaterials.Num();
+	UE_LOG(LogNibsPerf, Log, TEXT("PROBE hit actor=%s comp=%s mat=%s result=%s"),
+		*InspectInfo.ActorName, *InspectInfo.ComponentName, *InspectInfo.MaterialName, *InspectInfo.LastResult);
+}
+
+void UNibsPerfSubsystem::RestoreMarkedMaterials()
+{
+	for (const TPair<TWeakObjectPtr<UPrimitiveComponent>, TArray<UMaterialInterface*>>& Pair : MarkedMaterials)
+	{
+		UPrimitiveComponent* Comp = Pair.Key.Get();
+		if (!Comp)
+		{
+			continue;
+		}
+		const int32 Count = FMath::Min(Pair.Value.Num(), Comp->GetNumMaterials());
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			Comp->SetMaterial(Index, Pair.Value[Index]);
+		}
+	}
+	MarkedMaterials.Reset();
+	OriginalMaterialRefs.Reset();
+	InspectInfo.MarkedCount = 0;
+}
+
 void UNibsPerfSubsystem::ToggleHud()
 {
 	SetHudVisible(!bHudVisible);
@@ -505,17 +899,24 @@ void UNibsPerfSubsystem::ToggleHud()
 
 void UNibsPerfSubsystem::CyclePage(int32 Delta)
 {
-	const int32 Count = static_cast<int32>(ENibsPerfPage::Memory) + 1;
+	const int32 Count = static_cast<int32>(ENibsPerfPage::Inspect) + 1;
 	int32 Next = (static_cast<int32>(Page) + Delta) % Count;
 	if (Next < 0)
 	{
 		Next += Count;
 	}
-	Page = static_cast<ENibsPerfPage>(Next);
+	SetPage(static_cast<ENibsPerfPage>(Next));
 }
 
 void UNibsPerfSubsystem::SetPage(ENibsPerfPage InPage)
 {
+	// 离开探针页即退出探针模式并还原所有被标记的材质
+	if (bProbeMode && InPage != ENibsPerfPage::Inspect)
+	{
+		bProbeMode = false;
+		bGripWasDown = false;
+		RestoreMarkedMaterials();
+	}
 	Page = InPage;
 }
 

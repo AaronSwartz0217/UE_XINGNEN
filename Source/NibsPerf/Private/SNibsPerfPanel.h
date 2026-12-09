@@ -10,7 +10,7 @@ class SBorder;
 class SButton;
 
 /**
- * 世界空间 VR 面板：三页（Overview / Geometry / Memory），
+ * 世界空间 VR 面板：四页（Overview / Geometry / Memory / Inspect），
  * 标签统一用英文，避免设备端缺中文字形。
  */
 class SNibsPerfPanel : public SCompoundWidget

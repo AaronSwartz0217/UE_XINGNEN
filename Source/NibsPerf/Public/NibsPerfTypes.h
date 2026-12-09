@@ -17,7 +17,22 @@ enum class ENibsPerfPage : uint8
 {
 	Overview,
 	Geometry,
-	Memory
+	Memory,
+	Inspect
+};
+
+/** 探针页显示的前方目标信息；Y 开启探针后由右手握拳射线刷新 */
+struct FNibsPerfInspectInfo
+{
+	bool bHasTarget = false;
+	FString ActorName;
+	FString ComponentName;
+	FString MeshInfo;
+	FString MaterialName;
+	FString MaterialInfo;
+	FString Coverage;
+	FString LastResult;
+	int32 MarkedCount = 0;
 };
 
 /** 判定阈值；默认按文档 90 Hz 口径，TargetFrameRate=72 时自动切换三项帧指标 */
@@ -192,4 +207,16 @@ public:
 	/** 记录开关键（面板可点按钮之外的手柄兜底），Legacy 键名 */
 	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|HUD")
 	TArray<FString> RecordInputKeys;
+
+	/** 探针模式开关（仅在面板打开时生效），默认左手 Y + 键盘 Y */
+	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|Inspect")
+	TArray<FString> ProbeInputKeys;
+
+	/** 探针射线长度（cm）；默认 1000000 视为“无限远” */
+	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|Inspect")
+	float ProbeTraceDistanceCm = 1000000.f;
+
+	/** 紫色 Unlit 标记材质路径，位于 NibsPerf 插件 Content 内 */
+	UPROPERTY(config, EditAnywhere, Category = "NibsPerf|Inspect")
+	FString ProbeMaterialPath = TEXT("/NibsPerf/Perf/M_PerfUnlitPurple.M_PerfUnlitPurple");
 };

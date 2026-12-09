@@ -18,7 +18,8 @@ public class NibsPerf : ModuleRules
 			"RHI",
 			"RenderCore",
 			"ApplicationCore",
-			"DeveloperSettings"
+			"DeveloperSettings",
+			"HeadMountedDisplay"
 		});
 
 		// 编辑器侧：纹理流送可勾选面板（Source/NibsPerf/Private/Editor），打包目标不链接这些模块。

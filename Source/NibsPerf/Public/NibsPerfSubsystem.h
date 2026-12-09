@@ -8,6 +8,9 @@
 
 class APlayerController;
 class UWorld;
+class UInputComponent;
+class UPrimitiveComponent;
+class UMaterialInterface;
 class IConsoleObject;
 class FNibsPerfSampler;
 class FNibsPerfCsvWriter;
@@ -44,6 +47,10 @@ public:
 	void SetPage(ENibsPerfPage InPage);
 	ENibsPerfPage GetPage() const { return Page; }
 
+	/** 探针模式是否开启（面板打开时按 Y 切换） */
+	bool IsProbeMode() const { return bProbeMode; }
+	const FNibsPerfInspectInfo& GetInspectInfo() const { return InspectInfo; }
+
 	/** 记录开关：面板上的 REC 按钮与手柄键都走这里 */
 	void StartRecording();
 	void StopRecording();
@@ -59,6 +66,15 @@ private:
 	void UpdateToggleInput(APlayerController* PC, float DeltaTime);
 	void UpdatePageInput(APlayerController* PC);
 	void UpdateRecordInput(APlayerController* PC);
+	void UpdateProbeInput(APlayerController* PC);
+	/** 面板打开时把 Y 键压入输入栈，并消费掉，避免和玩法按键冲突 */
+	void PushProbeInput();
+	void PopProbeInput();
+	void OnProbeKeyPressed();
+	void UpdateProbeGrip(APlayerController* PC);
+	void TraceAndMarkFromRightHand(APlayerController* PC);
+	void RestoreMarkedMaterials();
+	bool GetRightHandPose(APlayerController* PC, FVector& OutLocation, FRotator& OutRotation) const;
 	/** 会话结束打一行结论，供 adb pull 不通时用 logcat 兜底 */
 	void LogSummaryLine();
 	void UpdateCsv(float DeltaTime);
@@ -74,6 +90,24 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<ANibsPerfPanelActor> PanelActor;
+
+	UPROPERTY()
+	TObjectPtr<UInputComponent> ProbeInputComponent;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> ProbeMaterial;
+
+	/** 保存被替换前的原材质，防止运行时创建的 MID 被 GC */
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInterface>> OriginalMaterialRefs;
+
+	/** 组件 -> 原材质数组（按槽位顺序），用于面板关闭/退出时还原 */
+	TMap<TWeakObjectPtr<UPrimitiveComponent>, TArray<UMaterialInterface*>> MarkedMaterials;
+
+	FNibsPerfInspectInfo InspectInfo;
+	bool bProbeMode = false;
+	bool bGripWasDown = false;
+	ENibsPerfPage PageBeforeProbe = ENibsPerfPage::Overview;
 
 	bool bHudVisible = false;
 	bool bRecording = false;

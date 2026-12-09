@@ -36,6 +36,7 @@ const TCHAR* SNibsPerfPanel::PageName(ENibsPerfPage InPage)
 	case ENibsPerfPage::Overview: return TEXT("OVERVIEW");
 	case ENibsPerfPage::Geometry: return TEXT("GEOMETRY");
 	case ENibsPerfPage::Memory: return TEXT("MEMORY");
+	case ENibsPerfPage::Inspect: return TEXT("INSPECT");
 	default: return TEXT("OVERVIEW");
 	}
 }
@@ -299,10 +300,36 @@ void SNibsPerfPanel::Refresh()
 		SetRow(9, TEXT("Texture Budget"), FString::Printf(TEXT("<= %.0f MB"), Subsystem->GetThresholds().TextureMBAccept),
 			ENibsPerfVerdict::Pass, false);
 		break;
+
+	case ENibsPerfPage::Inspect:
+	{
+		const FNibsPerfInspectInfo& Info = Subsystem->GetInspectInfo();
+		const bool bProbe = Subsystem->IsProbeMode();
+		SetRow(0, TEXT("Probe"), bProbe ? TEXT("ON") : TEXT("OFF"),
+			bProbe ? ENibsPerfVerdict::Pass : ENibsPerfVerdict::Warn, true);
+		SetRow(1, TEXT("Target"), Info.bHasTarget ? Info.ActorName : TEXT("none"),
+			Info.bHasTarget ? ENibsPerfVerdict::Pass : ENibsPerfVerdict::Warn, true);
+		SetRow(2, TEXT("Component"), Info.bHasTarget ? Info.ComponentName : TEXT("-"),
+			ENibsPerfVerdict::Pass, true);
+		SetRow(3, TEXT("Mesh"), Info.bHasTarget ? Info.MeshInfo : TEXT("-"),
+			ENibsPerfVerdict::Pass, true);
+		SetRow(4, TEXT("Material"), Info.bHasTarget ? Info.MaterialName : TEXT("-"),
+			ENibsPerfVerdict::Pass, true);
+		SetRow(5, TEXT("Shading"), Info.bHasTarget ? Info.MaterialInfo : TEXT("-"),
+			ENibsPerfVerdict::Pass, true);
+		SetRow(6, TEXT("Coverage"), Info.bHasTarget ? Info.Coverage : TEXT("-"),
+			ENibsPerfVerdict::Pass, true);
+		SetRow(7, TEXT("Marked"), FString::Printf(TEXT("%d"), Info.MarkedCount),
+			ENibsPerfVerdict::Pass, true);
+		SetRow(8, TEXT("Result"), Info.LastResult.IsEmpty() ? TEXT("-") : Info.LastResult,
+			ENibsPerfVerdict::Pass, true);
+		SetRow(9, TEXT("Usage"), TEXT("Y + Grip"), ENibsPerfVerdict::Pass, true);
+		break;
+	}
 	}
 
 	FooterText->SetText(FText::FromString(FString::Printf(
-		TEXT("Accept preset   Build %s   |   X (left) toggle   |   Stick L/R pages   |   1/2/3 pages"),
+		TEXT("Accept preset   Build %s   |   X toggle   |   Y probe   |   Grip mark   |   1/2/3/4 pages"),
 		*S.BuildVersion)));
 
 	if (RecordText.IsValid())
