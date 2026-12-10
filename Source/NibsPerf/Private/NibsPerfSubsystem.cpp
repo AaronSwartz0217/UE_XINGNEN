@@ -13,9 +13,11 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InputComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "DrawDebugHelpers.h"
+#include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -27,6 +29,7 @@
 #include "Misc/Paths.h"
 #include "MotionControllerComponent.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 
 static TAutoConsoleVariable<int32> CVarNibsPerfEnable(
 	TEXT("nibs.Perf.Enable"), 1,
@@ -683,7 +686,393 @@ bool UNibsPerfSubsystem::GetRightHandPose(APlayerController* PC, FVector& OutLoc
 	return false;
 }
 
+namespace
+{
+	UObject* FindHandLaserComponent(AActor* Actor)
+	{
+		if (!Actor)
+		{
+			return nullptr;
+		}
+
+		TArray<UActorComponent*> Components;
+		Actor->GetComponents(Components);
+		for (UActorComponent* Component : Components)
+		{
+			if (Component && Component->GetClass()->GetName().Contains(TEXT("MComp_Hand_Laser")))
+			{
+				return Component;
+			}
+		}
+		for (UActorComponent* Component : Components)
+		{
+			if (Component && Component->GetClass()->GetName().Contains(TEXT("MComp_Laser")))
+			{
+				return Component;
+			}
+		}
+		return nullptr;
+	}
+
+	bool ReadObjectPropertyValue(UObject* Object, const TCHAR* PropertyName, UObject*& OutValue)
+	{
+		if (!Object)
+		{
+			return false;
+		}
+
+		FProperty* Property = Object->GetClass()->FindPropertyByName(FName(PropertyName));
+		if (FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Property))
+		{
+			OutValue = ObjectProperty->GetObjectPropertyValue(ObjectProperty->ContainerPtrToValuePtr<void>(Object));
+			return OutValue != nullptr;
+		}
+		return false;
+	}
+
+	bool ReadVectorPropertyValue(UObject* Object, const TCHAR* PropertyName, FVector& OutValue)
+	{
+		if (!Object)
+		{
+			return false;
+		}
+
+		FProperty* Property = Object->GetClass()->FindPropertyByName(FName(PropertyName));
+		if (FStructProperty* StructProperty = CastField<FStructProperty>(Property))
+		{
+			if (StructProperty->Struct && StructProperty->Struct->GetFName() == FName(TEXT("Vector")))
+			{
+				OutValue = *StructProperty->ContainerPtrToValuePtr<FVector>(Object);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	UPrimitiveComponent* PickComponentForActor(AActor* Actor, const FVector& Point)
+	{
+		if (!Actor)
+		{
+			return nullptr;
+		}
+
+		TArray<UPrimitiveComponent*> Components;
+		Actor->GetComponents(Components);
+		UPrimitiveComponent* Best = nullptr;
+		float BestDistance = TNumericLimits<float>::Max();
+		for (UPrimitiveComponent* Component : Components)
+		{
+			if (!Component || Component->bHiddenInGame || !Component->IsVisible())
+			{
+				continue;
+			}
+			const float Distance = Component->Bounds.GetBox().ComputeSquaredDistanceToPoint(Point);
+			if (!Best || Distance < BestDistance)
+			{
+				Best = Component;
+				BestDistance = Distance;
+			}
+		}
+		return Best;
+	}
+}
+
+UPrimitiveComponent* UNibsPerfSubsystem::ResolveVisibleLaserTarget(APlayerController* PC, int32& OutMaterialIndex, FVector& OutHitPoint, FString& OutSource)
+{
+	OutMaterialIndex = 0;
+	OutSource.Reset();
+
+	APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		return nullptr;
+	}
+
+	TArray<AActor*> CandidateActors;
+	CandidateActors.Add(Pawn);
+	TArray<AActor*> AttachedActors;
+	Pawn->GetAttachedActors(AttachedActors, true);
+	CandidateActors.Append(AttachedActors);
+
+	FVector RightHandLocation = FVector::ZeroVector;
+	FRotator RightHandRotation = FRotator::ZeroRotator;
+	const bool bHasRightHand = GetRightHandPose(PC, RightHandLocation, RightHandRotation);
+
+	UActorComponent* BestLaser = nullptr;
+	float BestDistance = TNumericLimits<float>::Max();
+	for (AActor* Actor : CandidateActors)
+	{
+		UActorComponent* Laser = Cast<UActorComponent>(FindHandLaserComponent(Actor));
+		if (!Laser)
+		{
+			continue;
+		}
+		const float Distance = bHasRightHand
+			? FVector::Dist(Actor->GetActorLocation(), RightHandLocation)
+			: 0.f;
+		if (!BestLaser || Distance < BestDistance)
+		{
+			BestLaser = Laser;
+			BestDistance = Distance;
+		}
+	}
+	if (!BestLaser)
+	{
+		return nullptr;
+	}
+
+	FVector Destination = FVector::ZeroVector;
+	if (!ReadVectorPropertyValue(BestLaser, TEXT("LaserDestinationLocation"), Destination))
+	{
+		UObject* LaserEndObject = nullptr;
+		if (ReadObjectPropertyValue(BestLaser, TEXT("LaserEnd"), LaserEndObject))
+		{
+			if (USceneComponent* LaserEnd = Cast<USceneComponent>(LaserEndObject))
+			{
+				Destination = LaserEnd->GetComponentLocation();
+			}
+		}
+	}
+	if (Destination.IsNearlyZero())
+	{
+		return nullptr;
+	}
+
+	FVector Start = RightHandLocation;
+	if (USceneComponent* LaserScene = Cast<USceneComponent>(BestLaser))
+	{
+		Start = LaserScene->GetComponentLocation();
+	}
+	else if (AActor* Owner = BestLaser->GetOwner())
+	{
+		Start = Owner->GetActorLocation();
+	}
+
+	UObject* TargetObject = nullptr;
+	if (!ReadObjectPropertyValue(BestLaser, TEXT("Debug_TracedSelectedActor"), TargetObject))
+	{
+		ReadObjectPropertyValue(BestLaser, TEXT("HitObjectHandle"), TargetObject);
+	}
+
+	UPrimitiveComponent* TargetComponent = Cast<UPrimitiveComponent>(TargetObject);
+	AActor* TargetActor = Cast<AActor>(TargetObject);
+
+	FCollisionQueryParams Params(TEXT("NibsPerfLaserProbe"), false);
+	Params.AddIgnoredActor(Pawn);
+	if (AActor* LaserOwner = BestLaser->GetOwner())
+	{
+		Params.AddIgnoredActor(LaserOwner);
+	}
+	if (PanelActor)
+	{
+		Params.AddIgnoredActor(PanelActor);
+	}
+
+	const FVector Direction = (Destination - Start).GetSafeNormal();
+	if (!TargetComponent && !Direction.IsNearlyZero())
+	{
+		FHitResult Hit;
+		GetWorld()->LineTraceSingleByChannel(Hit,
+			Start + Direction * 10.f,
+			Start + Direction * (FVector::Dist(Start, Destination) + 25.f),
+			ECC_Visibility, Params);
+		TargetComponent = Hit.GetComponent();
+		OutMaterialIndex = (Hit.Item >= 0) ? Hit.Item : 0;
+		if (!TargetComponent && TargetActor)
+		{
+			TargetComponent = PickComponentForActor(TargetActor, Destination);
+		}
+	}
+	else if (TargetActor)
+	{
+		TargetComponent = PickComponentForActor(TargetActor, Destination);
+	}
+
+	if (!TargetComponent || TargetComponent->bHiddenInGame || !TargetComponent->IsVisible())
+	{
+		return nullptr;
+	}
+	if (PanelActor && TargetComponent->GetOwner() == PanelActor)
+	{
+		return nullptr;
+	}
+	if (TargetComponent->GetOwner() == Pawn)
+	{
+		return nullptr;
+	}
+
+	OutHitPoint = Destination;
+	OutSource = FString::Printf(TEXT("laser:%s"), *BestLaser->GetClass()->GetName().Left(20));
+	return TargetComponent;
+}
+
+void UNibsPerfSubsystem::ApplyProbeTarget(APlayerController* PC, UPrimitiveComponent* Component, int32 MaterialIndex, const FVector& HitPoint, const FString& Source)
+{
+	if (!PC || !Component)
+	{
+		return;
+	}
+
+	InspectInfo.bHasTarget = true;
+	InspectInfo.ActorName = Component->GetOwner() ? Component->GetOwner()->GetActorNameOrLabel().Left(28) : TEXT("Unknown");
+	InspectInfo.ComponentName = Component->GetName().Left(28);
+
+	if (UStaticMeshComponent* StaticMeshComponent = Cast<UStaticMeshComponent>(Component))
+	{
+		if (const UStaticMesh* Mesh = StaticMeshComponent->GetStaticMesh())
+		{
+			InspectInfo.MeshInfo = FString::Printf(TEXT("%s  LOD%d  %dK"),
+				*Mesh->GetName().Left(22), Mesh->GetNumLODs(), Mesh->GetNumTriangles(0) / 1000);
+		}
+	}
+	else if (USkeletalMeshComponent* SkeletalMeshComponent = Cast<USkeletalMeshComponent>(Component))
+	{
+		const USkeletalMesh* Mesh = SkeletalMeshComponent->GetSkeletalMeshAsset();
+		InspectInfo.MeshInfo = FString::Printf(TEXT("%s  Skeletal"),
+			Mesh ? *Mesh->GetName().Left(22) : *SkeletalMeshComponent->GetName().Left(22));
+	}
+	else
+	{
+		InspectInfo.MeshInfo = Component->GetClass()->GetName().Left(28);
+	}
+
+	const int32 NumMaterials = Component->GetNumMaterials();
+	const int32 MatIndex = (MaterialIndex >= 0 && MaterialIndex < NumMaterials) ? MaterialIndex : 0;
+	UMaterialInterface* Material = NumMaterials > 0 ? Component->GetMaterial(MatIndex) : nullptr;
+	InspectInfo.MaterialName = Material ? Material->GetName().Left(28) : TEXT("-");
+
+	if (const UMaterial* Base = Material ? Material->GetBaseMaterial() : nullptr)
+	{
+		const TCHAR* BlendText = TEXT("?");
+		switch (Base->GetBlendMode())
+		{
+		case BLEND_Opaque: BlendText = TEXT("Opaque"); break;
+		case BLEND_Masked: BlendText = TEXT("Masked"); break;
+		case BLEND_Translucent: BlendText = TEXT("Translucent"); break;
+		case BLEND_Additive: BlendText = TEXT("Additive"); break;
+		case BLEND_Modulate: BlendText = TEXT("Modulate"); break;
+		case BLEND_AlphaComposite: BlendText = TEXT("AlphaComposite"); break;
+		case BLEND_AlphaHoldout: BlendText = TEXT("AlphaHoldout"); break;
+		default: break;
+		}
+		InspectInfo.MaterialInfo = FString::Printf(TEXT("%s  %s%s"),
+			BlendText,
+			Base->GetShadingModels().HasShadingModel(MSM_Unlit) ? TEXT("Unlit") : TEXT("Lit"),
+			Base->IsTwoSided() ? TEXT("  2S") : TEXT(""));
+	}
+	else
+	{
+		InspectInfo.MaterialInfo = TEXT("-");
+	}
+
+	const FBoxSphereBounds Bounds = Component->Bounds;
+	const FVector Extent = Bounds.BoxExtent;
+	int32 ViewportX = 0, ViewportY = 0;
+	PC->GetViewportSize(ViewportX, ViewportY);
+	float MinX = 0.f, MinY = 0.f, MaxX = 0.f, MaxY = 0.f;
+	int32 ValidCorners = 0;
+	for (int32 Index = 0; Index < 8; ++Index)
+	{
+		const FVector Corner = Bounds.Origin + FVector(
+			(Index & 1) ? Extent.X : -Extent.X,
+			(Index & 2) ? Extent.Y : -Extent.Y,
+			(Index & 4) ? Extent.Z : -Extent.Z);
+		FVector2D Screen;
+		if (!PC->ProjectWorldLocationToScreen(Corner, Screen, true))
+		{
+			continue;
+		}
+		if (ValidCorners == 0)
+		{
+			MinX = MaxX = Screen.X;
+			MinY = MaxY = Screen.Y;
+		}
+		else
+		{
+			MinX = FMath::Min(MinX, static_cast<float>(Screen.X));
+			MaxX = FMath::Max(MaxX, static_cast<float>(Screen.X));
+			MinY = FMath::Min(MinY, static_cast<float>(Screen.Y));
+			MaxY = FMath::Max(MaxY, static_cast<float>(Screen.Y));
+		}
+		++ValidCorners;
+	}
+	if (ValidCorners > 0 && ViewportX > 0 && ViewportY > 0)
+	{
+		const float Area = FMath::Max(0.f, MaxX - MinX) * FMath::Max(0.f, MaxY - MinY);
+		InspectInfo.Coverage = FString::Printf(TEXT("%.1f %%"),
+			FMath::Clamp(Area / (ViewportX * ViewportY) * 100.f, 0.f, 100.f));
+	}
+	else
+	{
+		InspectInfo.Coverage = TEXT("-");
+	}
+
+	if (MarkedMaterials.Contains(TWeakObjectPtr<UPrimitiveComponent>(Component)))
+	{
+		InspectInfo.LastResult = TEXT("already marked");
+	}
+	else
+	{
+		const UNibsPerfSettings& Settings = UNibsPerfSettings::Get();
+		if (!ProbeMaterial)
+		{
+			ProbeMaterial = LoadObject<UMaterialInterface>(nullptr, *Settings.ProbeMaterialPath);
+		}
+		if (!ProbeMaterial)
+		{
+			InspectInfo.LastResult = TEXT("purple material missing");
+			UE_LOG(LogNibsPerf, Warning, TEXT("Probe material not found: %s"), *Settings.ProbeMaterialPath);
+			return;
+		}
+
+		TArray<UMaterialInterface*> Previous;
+		Previous.Reserve(NumMaterials);
+		for (int32 Index = 0; Index < NumMaterials; ++Index)
+		{
+			UMaterialInterface* Original = Component->GetMaterial(Index);
+			Previous.Add(Original);
+			if (Original)
+			{
+				OriginalMaterialRefs.Add(Original);
+			}
+		}
+		MarkedMaterials.Add(Component, MoveTemp(Previous));
+		for (int32 Index = 0; Index < NumMaterials; ++Index)
+		{
+			Component->SetMaterial(Index, ProbeMaterial);
+		}
+		InspectInfo.LastResult = TEXT("marked");
+	}
+
+	InspectInfo.MarkedCount = MarkedMaterials.Num();
+	UE_LOG(LogNibsPerf, Log, TEXT("PROBE hit actor=%s comp=%s mat=%s result=%s source=%s point=%s"),
+		*InspectInfo.ActorName, *InspectInfo.ComponentName, *InspectInfo.MaterialName,
+		*InspectInfo.LastResult, *Source, *HitPoint.ToString());
+}
+
 void UNibsPerfSubsystem::TraceAndMarkFromRightHand(APlayerController* PC)
+{
+	if (!PC)
+	{
+		return;
+	}
+
+	InspectInfo = FNibsPerfInspectInfo();
+	InspectInfo.MarkedCount = MarkedMaterials.Num();
+
+	FString Source;
+	int32 MaterialIndex = 0;
+	FVector HitPoint = FVector::ZeroVector;
+	if (UPrimitiveComponent* LaserComponent = ResolveVisibleLaserTarget(PC, MaterialIndex, HitPoint, Source))
+	{
+		ApplyProbeTarget(PC, LaserComponent, MaterialIndex, HitPoint, Source);
+		return;
+	}
+
+	TraceAndMarkWithOwnRay(PC);
+}
+
+void UNibsPerfSubsystem::TraceAndMarkWithOwnRay(APlayerController* PC)
 {
 	const UNibsPerfSettings& Settings = UNibsPerfSettings::Get();
 

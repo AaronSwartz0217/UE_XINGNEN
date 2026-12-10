@@ -73,6 +73,7 @@ private:
 	void OnProbeKeyPressed();
 	void UpdateProbeGrip(APlayerController* PC);
 	void TraceAndMarkFromRightHand(APlayerController* PC);
+	void TraceAndMarkWithOwnRay(APlayerController* PC);
 	void RestoreMarkedMaterials();
 	bool GetRightHandPose(APlayerController* PC, FVector& OutLocation, FRotator& OutRotation) const;
 	/** 会话结束打一行结论，供 adb pull 不通时用 logcat 兜底 */
@@ -80,6 +81,11 @@ private:
 	void UpdateCsv(float DeltaTime);
 	void EnsurePanelActor();
 	void LogSnapshot() const;
+
+	/** 复用场景里可见手部激光的命中结果，保证提示指针与选择一致 */
+	UPrimitiveComponent* ResolveVisibleLaserTarget(APlayerController* PC, int32& OutMaterialIndex, FVector& OutHitPoint, FString& OutSource);
+	/** 把命中的组件写入探针面板并替换为紫色材质 */
+	void ApplyProbeTarget(APlayerController* PC, UPrimitiveComponent* Component, int32 MaterialIndex, const FVector& HitPoint, const FString& Source);
 	/** 把当前所有已加载 Texture2D 的路径/尺寸/常驻 mip 导出为 CSV，参数作为文件名标签。 */
 	void DumpTextures(const TArray<FString>& Args) const;
 
